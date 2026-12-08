@@ -48,3 +48,27 @@ WHERE f.UID_DPRJournal = (SELECT TOP 1 UID_DPRJournal FROM DPRJournal
                           WHERE ProjectionConfigDisplay LIKE '%1 Base data%' ORDER BY CreationTime DESC)
 GROUP BY f.ProjectionStepDisplay, LEFT(f.Reason, 300)
 ORDER BY N DESC;
+
+-------------------------------------------------------------------
+-- 4. Full error text (Reason is nvarchar(max) - nothing is cut in the table)
+--    Grids cut long values; these variants show the whole text.
+-------------------------------------------------------------------
+-- length of each reason
+SELECT ObjectDisplay, LEN(Reason) AS ReasonLength
+FROM DPRJournalFailure
+WHERE UID_DPRJournal = @j
+ORDER BY ReasonLength DESC;
+
+-- SSMS: click the XML cell to open the whole text in a new tab
+SELECT ObjectDisplay,
+       CAST('<r><![CDATA[' + REPLACE(Reason, ']]>', ']] >') + ']]></r>' AS xml) AS ReasonFull
+FROM DPRJournalFailure
+WHERE UID_DPRJournal = @j;
+
+-- any grid: the text in pieces of 250 characters, one row per piece
+SELECT f.ObjectDisplay, n.Part, SUBSTRING(f.Reason, (n.Part - 1) * 250 + 1, 250) AS ReasonPart
+FROM DPRJournalFailure f
+CROSS APPLY (SELECT TOP (CEILING(LEN(f.Reason) / 250.0)) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS Part
+             FROM sys.all_objects) n
+WHERE f.UID_DPRJournal = @j
+ORDER BY f.ObjectDisplay, n.Part;
