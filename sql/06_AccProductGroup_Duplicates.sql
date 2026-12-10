@@ -114,6 +114,48 @@ WHERE f.SchemaTypeName LIKE 'AccProductGroup%'
 GROUP BY f.ProjectionStepDisplay, f.ObjectDisplay, f.ObjectIdentifier
 ORDER BY f.ObjectDisplay, f.ProjectionStepDisplay;
 
+-- ---------------------------------------------------------------------
+-- 7. CAUSE CHECK - run on 9.2.2.
+--    The parent column of a hierarchy (UID_AccProductGroupParent etc.)
+--    points to the same table, so the template sets it in the _Refs step
+--    at the end of the run. On insert every row is created at the top
+--    level, so its FullPath is only its own name (e.g. "AWS"). FullPath
+--    must be unique: the first "AWS" goes in, every other "AWS" fails
+--    with 810076, and its _Refs update then fails with 810029.
+--    7a: per hierarchy table, names used more than once (the rows that
+--        fail). MaxSameName = runs needed until all rows are in.
+-- ---------------------------------------------------------------------
+WITH x AS (
+  SELECT 'AccProductGroup' AS TableName, Ident_AccProductGroup AS Name FROM AccProductGroup WHERE XMarkedForDeletion & 1 = 0
+  UNION ALL SELECT 'AERole',     Ident_AERole   FROM AERole     WHERE XMarkedForDeletion & 1 = 0
+  UNION ALL SELECT 'Org',        Ident_Org      FROM Org        WHERE XMarkedForDeletion & 1 = 0
+  UNION ALL SELECT 'Department', DepartmentName FROM Department WHERE XMarkedForDeletion & 1 = 0
+  UNION ALL SELECT 'Locality',   Ident_Locality FROM Locality   WHERE XMarkedForDeletion & 1 = 0)
+SELECT TableName,
+       COUNT(*) AS NamesUsedMoreThanOnce,
+       SUM(N)   AS RowsWithSuchName,
+       MAX(N)   AS MaxSameName
+FROM (SELECT TableName, Name, COUNT(*) AS N FROM x GROUP BY TableName, Name HAVING COUNT(*) > 1) g
+GROUP BY TableName
+ORDER BY TableName;
+
+-- 7b: service categories that share a name, with their full path in 9.2.2
+SELECT g.Ident_AccProductGroup, g.FullPath, g.UID_AccProductGroup
+FROM AccProductGroup g
+WHERE g.XMarkedForDeletion & 1 = 0
+  AND g.Ident_AccProductGroup IN (SELECT Ident_AccProductGroup FROM AccProductGroup
+                                  WHERE XMarkedForDeletion & 1 = 0
+                                  GROUP BY Ident_AccProductGroup HAVING COUNT(*) > 1)
+ORDER BY g.Ident_AccProductGroup, g.FullPath;
+
+-- 7c: v10 after a run - rows still at the top level although they have a
+--     parent in 9.2.2 show FullPath = Ident (parent not set yet)
+SELECT UID_AccProductGroup, Ident_AccProductGroup, FullPath, UID_AccProductGroupParent
+FROM AccProductGroup
+WHERE UID_AccProductGroupParent IS NULL
+  AND UID_AccProductGroup NOT LIKE '[A-Z][A-Z0-9][A-Z0-9]-%'
+ORDER BY Ident_AccProductGroup;
+
 /* Full list of names in the 810076 errors (recipe 3 run, 10 Dec 2026):
    AAAP, Accounts, ACH, AHP, alm, Alteryx, Ansible, App, Appworx, ARC, AWS, Azure,
    AzureDevOps, Billing, Blackberry, BlackLine, brcsystems, Budget, CAMP, CCRS,
