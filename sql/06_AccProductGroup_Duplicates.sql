@@ -156,6 +156,21 @@ WHERE UID_AccProductGroupParent IS NULL
   AND UID_AccProductGroup NOT LIKE '[A-Z][A-Z0-9][A-Z0-9]-%'
 ORDER BY Ident_AccProductGroup;
 
+-- ---------------------------------------------------------------------
+-- 8. Errors that stay after several runs. Run on BOTH databases.
+--    If 9.2.2 has a top-level category X and also a deeper one named X,
+--    the deeper one is always inserted at the top level and always hits
+--    the real top-level X - rerunning never helps.
+--    Also shows a v10 row stuck at the top because its parent is not copied.
+-- ---------------------------------------------------------------------
+SELECT g.UID_AccProductGroup, g.Ident_AccProductGroup, g.FullPath, g.XMarkedForDeletion,
+       g.UID_AccProductGroupParent, p.FullPath AS ParentPath, p.XMarkedForDeletion AS ParentDeleted
+FROM AccProductGroup g
+LEFT JOIN AccProductGroup p ON p.UID_AccProductGroup = g.UID_AccProductGroupParent
+WHERE g.Ident_AccProductGroup IN (N'Person Accounts', N'Prod/Files/MPFprovider/Mod')
+   OR g.FullPath IN (N'Person Accounts', N'Prod/Files/MPFprovider/Mod')
+ORDER BY g.Ident_AccProductGroup, g.FullPath;
+
 /* Full list of names in the 810076 errors (recipe 3 run, 10 Dec 2026):
    AAAP, Accounts, ACH, AHP, alm, Alteryx, Ansible, App, Appworx, ARC, AWS, Azure,
    AzureDevOps, Billing, Blackberry, BlackLine, brcsystems, Budget, CAMP, CCRS,
