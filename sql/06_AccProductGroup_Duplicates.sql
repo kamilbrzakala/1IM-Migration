@@ -72,6 +72,48 @@ ORDER BY g.FullPath;
 -- FROM AccProductGroup g
 -- WHERE g.UID_AccProductGroup NOT IN ( /* UIDs from 9.2.2 section 3 */ );
 
+-- ---------------------------------------------------------------------
+-- 6. v10: how often each service category appears in the DPR journal
+--    of the last run of recipe 3. Set @Project to the project name.
+--    The sync log must be enabled, otherwise DPRJournalObject is empty.
+-- ---------------------------------------------------------------------
+-- 6a. objects written more than once in the same run
+DECLARE @Project nvarchar(200) = N'%3 Roles%';
+WITH j AS (
+  SELECT TOP 1 j.UID_DPRJournal
+  FROM DPRJournal j
+  JOIN DPRProjectionConfig c ON c.UID_DPRProjectionConfig = j.UID_DPRProjectionConfig
+  JOIN DPRShell s           ON s.UID_DPRShell = c.UID_DPRShell
+  WHERE s.DisplayName LIKE @Project
+  ORDER BY j.CreationTime DESC)
+SELECT o.SchemaTypeName, o.ObjectDisplay, o.ObjectIdentifier,
+       COUNT(*)                                                            AS Entries,
+       SUM(CASE WHEN o.Method = 'Insert' THEN 1 ELSE 0 END)                AS Inserts,
+       SUM(CASE WHEN o.Method = 'Update' THEN 1 ELSE 0 END)                AS Updates,
+       SUM(CASE WHEN o.UID_DPRJournalFailure IS NOT NULL THEN 1 ELSE 0 END) AS Failed,
+       STRING_AGG(o.Method, ',')                                           AS Methods
+FROM j JOIN DPRJournalObject o ON o.UID_DPRJournal = j.UID_DPRJournal
+WHERE o.SchemaTypeName LIKE 'AccProductGroup%'
+GROUP BY o.SchemaTypeName, o.ObjectDisplay, o.ObjectIdentifier
+HAVING COUNT(*) > 1
+ORDER BY Entries DESC, o.ObjectDisplay;
+
+-- 6b. failures per service category and step (which step fails: main or _Refs)
+WITH j AS (
+  SELECT TOP 1 j.UID_DPRJournal
+  FROM DPRJournal j
+  JOIN DPRProjectionConfig c ON c.UID_DPRProjectionConfig = j.UID_DPRProjectionConfig
+  JOIN DPRShell s           ON s.UID_DPRShell = c.UID_DPRShell
+  WHERE s.DisplayName LIKE @Project
+  ORDER BY j.CreationTime DESC)
+SELECT f.ProjectionStepDisplay, f.ObjectDisplay, f.ObjectIdentifier,
+       COUNT(*)                 AS Failures,
+       MIN(LEFT(f.Reason, 200)) AS FirstReason
+FROM j JOIN DPRJournalFailure f ON f.UID_DPRJournal = j.UID_DPRJournal
+WHERE f.SchemaTypeName LIKE 'AccProductGroup%'
+GROUP BY f.ProjectionStepDisplay, f.ObjectDisplay, f.ObjectIdentifier
+ORDER BY f.ObjectDisplay, f.ProjectionStepDisplay;
+
 /* Full list of names in the 810076 errors (recipe 3 run, 10 Dec 2026):
    AAAP, Accounts, ACH, AHP, alm, Alteryx, Ansible, App, Appworx, ARC, AWS, Azure,
    AzureDevOps, Billing, Blackberry, BlackLine, brcsystems, Budget, CAMP, CCRS,
