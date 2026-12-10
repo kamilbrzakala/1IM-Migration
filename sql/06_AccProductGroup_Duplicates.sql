@@ -20,44 +20,55 @@ GROUP BY XUserInserted
 ORDER BY N DESC;
 
 -- ---------------------------------------------------------------------
+-- 1b. v10: the rows created by something other than Synchronization
+--     (e.g. QBM_PBufferT_ProcessInsert). Check whether any of them has
+--     the same FullPath as a 9.2.2 row.
+-- ---------------------------------------------------------------------
+SELECT UID_AccProductGroup, FullPath, XMarkedForDeletion, XUserInserted, XDateInserted,
+       (SELECT COUNT(*) FROM AccProduct p WHERE p.UID_AccProductGroup = g.UID_AccProductGroup) AS ProductsPointingHere
+FROM AccProductGroup g
+WHERE g.XUserInserted <> 'Synchronization'
+ORDER BY g.XDateInserted;
+
+-- ---------------------------------------------------------------------
 -- 2. v10: duplicate Full names inside v10 itself (should be 0 rows)
 -- ---------------------------------------------------------------------
-SELECT FullName,
+SELECT FullPath,
        COUNT(*)                                  AS N,
        STRING_AGG(UID_AccProductGroup, ', ')     AS UIDs
 FROM AccProductGroup
-GROUP BY FullName
+GROUP BY FullPath
 HAVING COUNT(*) > 1
-ORDER BY FullName;
+ORDER BY FullPath;
 
 -- ---------------------------------------------------------------------
 -- 3. 9.2.2 (run on the SOURCE): UID of every service category.
---    Copy the result (or the UID / FullName columns) and compare with
+--    Copy the result (or the UID / FullPath columns) and compare with
 --    section 4 on v10.
 -- ---------------------------------------------------------------------
-SELECT UID_AccProductGroup, FullName, XMarkedForDeletion
+SELECT UID_AccProductGroup, FullPath, XMarkedForDeletion
 FROM AccProductGroup
-ORDER BY FullName;
+ORDER BY FullPath;
 
 -- ---------------------------------------------------------------------
 -- 4. v10: the rows that block the insert, with their UID and creator.
---    Replace the list with the FullNames from the error (or paste the
+--    Replace the list with the FullPaths from the error (or paste the
 --    result of section 3 in a temp table and join it).
 -- ---------------------------------------------------------------------
-SELECT g.UID_AccProductGroup, g.FullName, g.XMarkedForDeletion,
+SELECT g.UID_AccProductGroup, g.FullPath, g.XMarkedForDeletion,
        g.XUserInserted, g.XDateInserted,
        (SELECT COUNT(*) FROM AccProduct p WHERE p.UID_AccProductGroup = g.UID_AccProductGroup) AS ProductsPointingHere
 FROM AccProductGroup g
-WHERE g.FullName IN ('AAAP', 'Accounts', 'ACH', 'AHP', 'ALM', 'Alteryx', 'Ansible', 'App',
+WHERE g.FullPath IN ('AAAP', 'Accounts', 'ACH', 'AHP', 'ALM', 'Alteryx', 'Ansible', 'App',
                      'Appworx', 'ARC', 'AWS', 'Azure', 'AzureDevOps', 'Billing', 'Blackberry')
-ORDER BY g.FullName;
+ORDER BY g.FullPath;
 -- Full list of names from the error log: see the comment at the end of this file.
 
 -- ---------------------------------------------------------------------
 -- 5. v10: service categories with a UID that is not in 9.2.2
 --    (run section 3 on 9.2.2 first and paste its UIDs into the VALUES list)
 -- ---------------------------------------------------------------------
--- SELECT g.UID_AccProductGroup, g.FullName, g.XUserInserted
+-- SELECT g.UID_AccProductGroup, g.FullPath, g.XUserInserted
 -- FROM AccProductGroup g
 -- WHERE g.UID_AccProductGroup NOT IN ( /* UIDs from 9.2.2 section 3 */ );
 
