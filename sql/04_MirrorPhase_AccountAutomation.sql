@@ -55,3 +55,31 @@ GROUP BY JobChainName;
 -- WHERE JobChainName LIKE '%PersonHasTSBAccountDef_Auto%'
 --    OR JobChainName LIKE 'Created by QBMDBQueueProcess: fire event % for object type PersonHasTSBAccountDef'
 --    OR JobChainName LIKE 'Created by QBMDBQueueProcess: fire event % for object type UNSAccountBInUNSGroupB';
+
+-------------------------------------------------------------------
+-- 5. [v10] Product owner automation (RMS_ESet_Assign_Manager_to_ITShopOwner and similar)
+--    v10 creates an owner application role when a requestable system role / application / report
+--    gets its manager. The owner roles come from 9.2 already, so the job fails on the duplicate name.
+-------------------------------------------------------------------
+SELECT j.Name, t.TableName, j.NoGenerate
+FROM JobChain j JOIN DialogTable t ON t.UID_DialogTable = j.UID_DialogTable
+WHERE j.Name LIKE '%_Assign_Manager_to_ITShopOwner' OR j.Name LIKE '%_Assign_Owner_to_ITShopOwner';
+
+-- system roles for the IT Shop and their owner role (should be the role copied from 9.2)
+SELECT e.Ident_ESet, a.Ident_AccProduct, r.FullPath AS OwnerRole, p.CentralAccount AS Manager
+FROM ESet e
+LEFT JOIN AccProduct a ON a.UID_AccProduct = e.UID_AccProduct
+LEFT JOIN AERole r     ON r.UID_AERole = a.UID_OrgRuler
+LEFT JOIN Person p     ON p.UID_Person = e.UID_PersonResponsible
+WHERE e.IsForITShop = 1
+ORDER BY e.Ident_ESet;
+
+-- frozen jobs of these processes
+SELECT JobChainName, Ready2EXE, COUNT(*) AS N
+FROM JobQueue
+WHERE JobChainName LIKE '%_Assign_Manager_to_ITShopOwner' OR JobChainName LIKE '%_Assign_Owner_to_ITShopOwner'
+GROUP BY JobChainName, Ready2EXE;
+
+-- delete them (test database)
+-- DELETE FROM JobQueue
+-- WHERE JobChainName LIKE '%_Assign_Manager_to_ITShopOwner' OR JobChainName LIKE '%_Assign_Owner_to_ITShopOwner';
