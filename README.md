@@ -4,7 +4,7 @@
 |---|---|
 | `sync-templates/` | Synchronization Editor project templates ("recipes") that mirror 9.2.2 data into v10 with the generic MSSQL connector (insert + update, matching by UID) |
 | `sql/` | Analysis and check queries; each query is marked [9.2.2] or [v10] |
-| `docs/` | HLD/LLD input (Word), including the test findings |
+| `docs/` | Local only (in .gitignore): HLD/LLD document and other files |
 
 ## Templates
 

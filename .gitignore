@@ -1,0 +1,4 @@
+# local only, not stored on GitHub
+docs/
+*.docx
+*.pdf
