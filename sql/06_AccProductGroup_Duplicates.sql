@@ -1,0 +1,80 @@
+/* =====================================================================
+   06 - Recipe 3 errors: service categories (AccProductGroup)
+   "Value in field Full name must be unique. Object X already has this value (X)"
+
+   Meaning: v10 already has a service category with the same Full name
+   as the 9.2.2 row, but with a different UID. The insert fails.
+   Run section 1-2 on v10, section 3 on 9.2.2.
+   ===================================================================== */
+
+-- ---------------------------------------------------------------------
+-- 1. v10: who created the rows that block the insert?
+--    Expected after a clean run: only Synchronization (recipe 3).
+-- ---------------------------------------------------------------------
+SELECT XUserInserted,
+       COUNT(*)            AS N,
+       MIN(XDateInserted)  AS FirstInserted,
+       MAX(XDateInserted)  AS LastInserted
+FROM AccProductGroup
+GROUP BY XUserInserted
+ORDER BY N DESC;
+
+-- ---------------------------------------------------------------------
+-- 2. v10: duplicate Full names inside v10 itself (should be 0 rows)
+-- ---------------------------------------------------------------------
+SELECT FullName,
+       COUNT(*)                                  AS N,
+       STRING_AGG(UID_AccProductGroup, ', ')     AS UIDs
+FROM AccProductGroup
+GROUP BY FullName
+HAVING COUNT(*) > 1
+ORDER BY FullName;
+
+-- ---------------------------------------------------------------------
+-- 3. 9.2.2 (run on the SOURCE): UID of every service category.
+--    Copy the result (or the UID / FullName columns) and compare with
+--    section 4 on v10.
+-- ---------------------------------------------------------------------
+SELECT UID_AccProductGroup, FullName, XMarkedForDeletion
+FROM AccProductGroup
+ORDER BY FullName;
+
+-- ---------------------------------------------------------------------
+-- 4. v10: the rows that block the insert, with their UID and creator.
+--    Replace the list with the FullNames from the error (or paste the
+--    result of section 3 in a temp table and join it).
+-- ---------------------------------------------------------------------
+SELECT g.UID_AccProductGroup, g.FullName, g.XMarkedForDeletion,
+       g.XUserInserted, g.XDateInserted,
+       (SELECT COUNT(*) FROM AccProduct p WHERE p.UID_AccProductGroup = g.UID_AccProductGroup) AS ProductsPointingHere
+FROM AccProductGroup g
+WHERE g.FullName IN ('AAAP', 'Accounts', 'ACH', 'AHP', 'ALM', 'Alteryx', 'Ansible', 'App',
+                     'Appworx', 'ARC', 'AWS', 'Azure', 'AzureDevOps', 'Billing', 'Blackberry')
+ORDER BY g.FullName;
+-- Full list of names from the error log: see the comment at the end of this file.
+
+-- ---------------------------------------------------------------------
+-- 5. v10: service categories with a UID that is not in 9.2.2
+--    (run section 3 on 9.2.2 first and paste its UIDs into the VALUES list)
+-- ---------------------------------------------------------------------
+-- SELECT g.UID_AccProductGroup, g.FullName, g.XUserInserted
+-- FROM AccProductGroup g
+-- WHERE g.UID_AccProductGroup NOT IN ( /* UIDs from 9.2.2 section 3 */ );
+
+/* Full list of names in the 810076 errors (recipe 3 run, 10 Dec 2026):
+   AAAP, Accounts, ACH, AHP, alm, Alteryx, Ansible, App, Appworx, ARC, AWS, Azure,
+   AzureDevOps, Billing, Blackberry, BlackLine, brcsystems, Budget, CAMP, CCRS,
+   Certification, Checkmarx, CIS, Citrix, CMS, Collateral, Control-M, corel5, CRM,
+   CRS, Crystal Ent - BVR, Crystal Ent - Purchasing, CSAP, DataBricks, dbAnalytix,
+   dbbr, Dev/App/Databricks/AIMLInternal, Dev/Server/FHCAPSNOWMD21/Remote, Docebo,
+   Docebo Test, Docker, DocuSign, eBanking, eMPF, eMPFLOS, eNegotiated, EUC,
+   EventViewer, Evolv, ExtranetApps, FAS, Files, GFX, Good, HAUS, HRA, ICSS,
+   ImageNow, iManage, IWSD, KnowBe4, Lawson, LCS, LMSLend, LOC, MemberDashboard,
+   MetricStream7, MicrosoftPowerBI, Misc, MPF, MPFlas, MPFM, MRA, MTAP, N2WS,
+   NetApp, NetBox, NICE, OnlineLOC, Otti, Person Accounts, PlyTlk, PolyPaths ALM,
+   PolyPaths, PolyTalk, Prod/App/Azure/WorkdayIntune, Prod/Files/MPFprovider/Mod,
+   Prod/Server/FHCAPMMPAMP01/Remote, QRM, RBC, Recredit, Rubik, Safe, Salesforce,
+   SBPA, SCOM, SCSM, Server, ServiceNow, Sharepoint, SiteFinity, Sitefinity Cloud,
+   SonarQube, SP, Splunk, Starling, STOC, Summit, System Roles\Dev\Server, Tableau,
+   Tpo, Tripwire, TwistLock, WAF, WebSenseExplorer, Workday, xMatters
+*/
