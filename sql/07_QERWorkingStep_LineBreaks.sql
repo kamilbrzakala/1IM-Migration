@@ -40,10 +40,18 @@ ORDER BY Workflow, s.LevelNumber;
 
 -- ---------------------------------------------------------------------
 -- 3. Compare one step in both databases (run on each; set the UID).
---    Shows whether v10 still holds an older condition.
+--    The text can look the same in the editor and still differ in
+--    invisible characters (CR/LF line endings, tabs, trailing spaces).
+--    Same Hash on both sides = identical condition.
 -- ---------------------------------------------------------------------
 DECLARE @Uid varchar(38) = '';   -- UID_QERWorkingStep from section 2
-SELECT s.UID_QERWorkingStep, s.Ident_PWODecisionStep, LEN(s.WhereClause) AS Len,
+SELECT s.UID_QERWorkingStep, s.Ident_PWODecisionStep,
+       LEN(s.WhereClause)        AS Len,
+       DATALENGTH(s.WhereClause) AS Bytes,
+       LEN(s.WhereClause) - LEN(REPLACE(s.WhereClause, CHAR(13), '')) AS CR,
+       LEN(s.WhereClause) - LEN(REPLACE(s.WhereClause, CHAR(10), '')) AS LF,
+       LEN(s.WhereClause) - LEN(REPLACE(s.WhereClause, CHAR(9), ''))  AS Tabs,
+       CONVERT(varchar(64), HASHBYTES('SHA2_256', s.WhereClause), 2)  AS Hash,
        s.WhereClause
 FROM QERWorkingStep s
 WHERE s.UID_QERWorkingStep = @Uid;
