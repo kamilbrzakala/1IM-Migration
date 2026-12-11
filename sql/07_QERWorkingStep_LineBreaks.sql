@@ -104,3 +104,19 @@ JOIN DPRJournal j ON j.UID_DPRJournal = o.UID_DPRJournal
 WHERE o.SchemaUid = '5A05B6AC-B44E-4774-8A4D-F7EBBF62F6DB'
    OR o.ObjectIdentifier LIKE '%5A05B6AC-B44E-4774-8A4D-F7EBBF62F6DB%'
 ORDER BY j.CreationTime;
+
+-- ---------------------------------------------------------------------
+-- 8. Workflows with the same name: steps, first level, which approval
+--    policies use them, how many requests point to them.
+--    FirstLevel > 0 in v10 = the first levels failed to load (line breaks).
+--    Run on 9.2.2 and v10.
+-- ---------------------------------------------------------------------
+SELECT m.UID_QERWorkingMethod, m.Ident_PWODecisionSubMethod AS Workflow,
+       (SELECT COUNT(*)          FROM QERWorkingStep s WHERE s.UID_QERWorkingMethod = m.UID_QERWorkingMethod) AS Steps,
+       (SELECT MIN(s.LevelNumber) FROM QERWorkingStep s WHERE s.UID_QERWorkingMethod = m.UID_QERWorkingMethod) AS FirstLevel,
+       (SELECT STRING_AGG(p.Ident_PWODecisionMethod, ', ') FROM PWODecisionMethod p
+         WHERE m.UID_QERWorkingMethod IN (p.UID_SubMethodOrderProduct, p.UID_SubMethodOrderProlongate, p.UID_SubMethodOrderUnsubscribe)) AS UsedByPolicies,
+       (SELECT COUNT(*) FROM PersonWantsOrg w WHERE w.UID_QERWorkingMethod = m.UID_QERWorkingMethod) AS Requests
+FROM QERWorkingMethod m
+WHERE m.Ident_PWODecisionSubMethod LIKE N'Business Role Membership%'
+ORDER BY Workflow, m.UID_QERWorkingMethod;
