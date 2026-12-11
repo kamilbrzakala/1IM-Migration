@@ -55,3 +55,13 @@ SELECT s.UID_QERWorkingStep, s.Ident_PWODecisionStep,
        s.WhereClause
 FROM QERWorkingStep s
 WHERE s.UID_QERWorkingStep = @Uid;
+
+
+------------
+
+SELECT j.CreationTime, o.Method, o.ObjectDisplay, o.SchemaTypeName
+FROM DPRJournalObject o
+JOIN DPRJournal j ON j.UID_DPRJournal = o.UID_DPRJournal
+WHERE o.SchemaUid = '5A05B6AC-B44E-4774-8A4D-F7EBBF62F6DB'
+   OR o.ObjectIdentifier LIKE '%5A05B6AC-B44E-4774-8A4D-F7EBBF62F6DB%'
+ORDER BY j.CreationTime;
