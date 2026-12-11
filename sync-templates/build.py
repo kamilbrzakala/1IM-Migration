@@ -19,8 +19,11 @@ LAYERS = [
                'QERTermsOfUse', 'AccProductParamCategory', 'AccProductParameter',
                'AccProductGroup', 'AccProduct', 'AccProductInAccProduct', 'AccProductDependencies',
                'ESet', 'ESetExcludesESet']),
+    # QERWorkingMethod / QERWorkingStep are not copied: they are working copies of one workflow
+    # revision, built by v10 itself (QER_PGIQERWorkingMethod) when a request needs them.
+    # Only runtime tables (requests, attestation cases) point to them, and those are not migrated.
     ('ITSHOP', ['PWOState', 'PWODecisionRule', 'PWODecisionRuleRulerDetect', 'PWODecisionSubMethod', 'PWODecisionStep',
-                'QERWorkingMethod', 'QERWorkingStep', 'PWODecisionMethod',
+                'PWODecisionMethod',
                 'QERResource', 'QERReuse', 'QERReuseUS', 'QERAssign', 'ITShopSrc', 'ITShopOrg']),
     # account definitions point to their target system root (ObjectKeyTargetSystem, mandatory)
     # AADSubSku is a possible target of ObjectKeyTargetSystem too, so it has to be here (not in 6c)
