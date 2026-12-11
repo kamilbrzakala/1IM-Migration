@@ -23,7 +23,7 @@ WHERE c.ColumnName = 'WhereClause'
 --    breaks. HasLineComment = 1 means the condition contains "--": joining
 --    the lines would turn the rest of the condition into a comment, so
 --    such a condition must be rewritten by hand, not just joined.
---    Customer steps only (shipped steps are not copied).
+--    Customer steps only (approximate: some shipped steps have plain GUIDs).
 -- ---------------------------------------------------------------------
 SELECT m.Ident_PWODecisionSubMethod AS Workflow,
        s.Ident_PWODecisionStep      AS Step,
@@ -44,6 +44,6 @@ ORDER BY Workflow, s.LevelNumber;
 -- ---------------------------------------------------------------------
 DECLARE @Uid varchar(38) = '';   -- UID_QERWorkingStep from section 2
 SELECT s.UID_QERWorkingStep, s.Ident_PWODecisionStep, LEN(s.WhereClause) AS Len,
-       s.WhereClause, s.XDateUpdated, s.XUserUpdated
+       s.WhereClause
 FROM QERWorkingStep s
 WHERE s.UID_QERWorkingStep = @Uid;
