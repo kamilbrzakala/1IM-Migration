@@ -65,3 +65,15 @@ JOIN DPRJournal j ON j.UID_DPRJournal = o.UID_DPRJournal
 WHERE o.SchemaUid = '5A05B6AC-B44E-4774-8A4D-F7EBBF62F6DB'
    OR o.ObjectIdentifier LIKE '%5A05B6AC-B44E-4774-8A4D-F7EBBF62F6DB%'
 ORDER BY j.CreationTime;
+
+
+SELECT s.UID_QERWorkingStep, s.UID_QERWorkingMethod, m.Ident_PWODecisionSubMethod AS Workflow,
+       s.LevelNumber, s.SubLevelNumber,
+       LEN(s.WhereClause) AS Len,
+       LEN(s.WhereClause) - LEN(REPLACE(s.WhereClause, CHAR(13), '')) AS CR,
+       LEN(s.WhereClause) - LEN(REPLACE(s.WhereClause, CHAR(10), '')) AS LF,
+       CONVERT(varchar(64), HASHBYTES('SHA2_256', s.WhereClause), 2) AS Hash
+FROM QERWorkingStep s
+LEFT JOIN QERWorkingMethod m ON m.UID_QERWorkingMethod = s.UID_QERWorkingMethod
+WHERE s.Ident_PWODecisionStep = N'Future Approvers Exists'
+ORDER BY Workflow, s.LevelNumber, s.SubLevelNumber;
