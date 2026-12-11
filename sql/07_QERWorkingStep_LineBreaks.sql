@@ -56,17 +56,20 @@ SELECT s.UID_QERWorkingStep, s.Ident_PWODecisionStep,
 FROM QERWorkingStep s
 WHERE s.UID_QERWorkingStep = @Uid;
 
+-- ---------------------------------------------------------------------
+-- 4. Steps with the same name: one workflow with parallel steps, or
+--    several workflows with the same name? (run on 9.2.2 and v10)
+-- ---------------------------------------------------------------------
+SELECT m.UID_QERWorkingMethod, m.Ident_PWODecisionSubMethod AS Workflow,
+       s.LevelNumber, s.SubLevelNumber, s.Ident_PWODecisionStep AS Step, s.UID_QERWorkingStep
+FROM QERWorkingStep s
+JOIN QERWorkingMethod m ON m.UID_QERWorkingMethod = s.UID_QERWorkingMethod
+WHERE s.Ident_PWODecisionStep = N'Future Approvers Exists'
+ORDER BY m.UID_QERWorkingMethod, s.LevelNumber, s.SubLevelNumber;
 
-------------
-
-SELECT j.CreationTime, o.Method, o.ObjectDisplay, o.SchemaTypeName
-FROM DPRJournalObject o
-JOIN DPRJournal j ON j.UID_DPRJournal = o.UID_DPRJournal
-WHERE o.SchemaUid = '5A05B6AC-B44E-4774-8A4D-F7EBBF62F6DB'
-   OR o.ObjectIdentifier LIKE '%5A05B6AC-B44E-4774-8A4D-F7EBBF62F6DB%'
-ORDER BY j.CreationTime;
-
-
+-- ---------------------------------------------------------------------
+-- 5. One step by name, with line breaks and hash (run on 9.2.2 and v10)
+-- ---------------------------------------------------------------------
 SELECT s.UID_QERWorkingStep, s.UID_QERWorkingMethod, m.Ident_PWODecisionSubMethod AS Workflow,
        s.LevelNumber, s.SubLevelNumber,
        LEN(s.WhereClause) AS Len,
@@ -77,3 +80,27 @@ FROM QERWorkingStep s
 LEFT JOIN QERWorkingMethod m ON m.UID_QERWorkingMethod = s.UID_QERWorkingMethod
 WHERE s.Ident_PWODecisionStep = N'Future Approvers Exists'
 ORDER BY Workflow, s.LevelNumber, s.SubLevelNumber;
+
+-- ---------------------------------------------------------------------
+-- 6. All steps of a workflow, name in brackets to show stray spaces
+--    (run on 9.2.2 and v10 and compare level by level)
+-- ---------------------------------------------------------------------
+SELECT m.UID_QERWorkingMethod, m.Ident_PWODecisionSubMethod AS Workflow, s.UID_QERWorkingStep,
+       '[' + s.Ident_PWODecisionStep + ']' AS Step, s.LevelNumber, s.SubLevelNumber, s.UID_PWODecisionStep,
+       LEN(s.WhereClause) AS Len,
+       LEN(s.WhereClause) - LEN(REPLACE(s.WhereClause, CHAR(10), '')) AS LF
+FROM QERWorkingMethod m
+LEFT JOIN QERWorkingStep s ON s.UID_QERWorkingMethod = m.UID_QERWorkingMethod
+WHERE m.Ident_PWODecisionSubMethod LIKE N'Business Role Membership%'
+   OR s.Ident_PWODecisionStep LIKE N'%Approvers%'
+ORDER BY Workflow, m.UID_QERWorkingMethod, s.LevelNumber, s.SubLevelNumber;
+
+-- ---------------------------------------------------------------------
+-- 7. v10: did the sync ever write this step? (needs the sync log)
+-- ---------------------------------------------------------------------
+SELECT j.CreationTime, o.Method, o.ObjectDisplay, o.SchemaTypeName
+FROM DPRJournalObject o
+JOIN DPRJournal j ON j.UID_DPRJournal = o.UID_DPRJournal
+WHERE o.SchemaUid = '5A05B6AC-B44E-4774-8A4D-F7EBBF62F6DB'
+   OR o.ObjectIdentifier LIKE '%5A05B6AC-B44E-4774-8A4D-F7EBBF62F6DB%'
+ORDER BY j.CreationTime;
