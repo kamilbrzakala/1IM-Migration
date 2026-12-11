@@ -120,3 +120,35 @@ SELECT m.UID_QERWorkingMethod, m.Ident_PWODecisionSubMethod AS Workflow,
 FROM QERWorkingMethod m
 WHERE m.Ident_PWODecisionSubMethod LIKE N'Business Role Membership%'
 ORDER BY Workflow, m.UID_QERWorkingMethod;
+
+-- =====================================================================
+-- FINDING (11 Dec 2026): QERWorkingMethod / QERWorkingStep are NOT the
+-- approval workflow the Manager shows. The workflow and its steps are
+-- PWODecisionSubMethod / PWODecisionStep (PWODecisionStep.WhereClause is
+-- multi-line, so line breaks are allowed there). QERWorkingMethod /
+-- QERWorkingStep is a working copy per RevisionNumber, created by the
+-- procedure QER_PGIQERWorkingMethod when a request needs it (direct
+-- INSERT, no object-layer checks). Five "Business Role Membership V3"
+-- rows = five revisions of one workflow. Only runtime tables point to
+-- them (PersonWantsOrg, AttestationCase, PWOHelperPWO, AttestationHelper).
+-- =====================================================================
+
+-- 9. Workflow definition vs its working copies (run on 9.2.2 and v10)
+SELECT d.UID_PWODecisionSubMethod, d.Ident_PWODecisionSubMethod AS Workflow, d.RevisionNumber AS CurrentRevision,
+       w.UID_QERWorkingMethod, w.RevisionNumber AS WorkingCopyRevision,
+       (SELECT COUNT(*) FROM QERWorkingStep s  WHERE s.UID_QERWorkingMethod    = w.UID_QERWorkingMethod)    AS WorkingSteps,
+       (SELECT COUNT(*) FROM PWODecisionStep p WHERE p.UID_PWODecisionSubMethod = d.UID_PWODecisionSubMethod) AS DefinedSteps
+FROM PWODecisionSubMethod d
+LEFT JOIN QERWorkingMethod w ON w.UID_PWODecisionSubMethod = d.UID_PWODecisionSubMethod
+WHERE d.Ident_PWODecisionSubMethod LIKE N'Business Role Membership%'
+ORDER BY Workflow, w.RevisionNumber;
+
+-- 10. Tables that reference the working copy (v10; runtime data only)
+SELECT pt.TableName AS ParentTable, t.TableName AS ChildTable, c.ColumnName
+FROM QBMRelation r
+JOIN DialogColumn c  ON c.UID_DialogColumn  = r.UID_ChildColumn
+JOIN DialogTable t   ON t.UID_DialogTable   = c.UID_DialogTable
+JOIN DialogColumn pc ON pc.UID_DialogColumn = r.UID_ParentColumn
+JOIN DialogTable pt  ON pt.UID_DialogTable  = pc.UID_DialogTable
+WHERE pt.TableName IN ('QERWorkingMethod', 'QERWorkingStep')
+ORDER BY pt.TableName, t.TableName;
