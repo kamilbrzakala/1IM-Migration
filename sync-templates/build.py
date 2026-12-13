@@ -65,9 +65,14 @@ EXTRA_FILTERS = {
 
 # identities whose department is outstanding in v9.2 are loaded without a department
 DEPT_ACTIVE = "UID_Department IN (SELECT UID_Department FROM Department WHERE XMarkedForDeletion = 0)"
+# approval procedures without a human approver (calculated, external, ...): v10 keeps
+# PWODecisionStep.CountApprover = 0 for them and does not allow the column to be written
+NO_APPROVER_RULES = "UID_PWODecisionRule IN (SELECT UID_PWODecisionRule FROM PWODecisionRule WHERE DecisionRule IN ('CD', 'EX', 'CR', 'SB'))"
 SPLITS = [
     ('Person', 'Person_DepartmentActive', '', "UID_Department IS NULL OR " + DEPT_ACTIVE),
     ('Person', 'Person_DepartmentOutstanding', 'UID_Department', "UID_Department IS NOT NULL AND UID_Department NOT IN (SELECT UID_Department FROM Department WHERE XMarkedForDeletion = 0)"),
+    ('PWODecisionStep', 'PWODecisionStep_WithApprover', '', "UID_PWODecisionRule IS NULL OR NOT (" + NO_APPROVER_RULES + ")"),
+    ('PWODecisionStep', 'PWODecisionStep_NoApprover', 'CountApprover', NO_APPROVER_RULES),
 ]
 
 RECIPES = [
