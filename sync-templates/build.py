@@ -45,6 +45,15 @@ LAYERS = [
                 'PersonHasTSBAccountDef',
                 're:^(%s)Has.+$' % ROLE_VIEWS,
                 'ESetHasEntitlement']),
+    # attestation configuration (customer policies, procedures, policy collections, sample data)
+    # not copied: runs, cases and history (runtime, like IT Shop requests); ATTBaseObjectHasDecisionRule
+    # (filled by the database); AttestationPolicyInArea / AttestationPolicyHasMControl (need the
+    # compliance areas and mitigating controls, which are not mirrored yet)
+    # attestation schedules (DialogSchedule) come with layer 0
+    ('ATT', ['QERPickCategory', 'QERPickedItem',
+             'AttestationType', 'AttestationObject', 'AttestationObjectHasPWODM',
+             'AttestationWizardParm', 'AttestationWizardParmOpt',
+             'AttestationPolicyGroup', 'AttestationPolicy', 'AttestationPolicyHasApprover']),
 ]
 
 # never copy the mirror's own placeholder roots
@@ -85,6 +94,7 @@ RECIPES = [
     dict(uid='CCC-0D1A2B3C4D5E4F60A1B2C3D4E5F6071D', key='UNS',    name='6b Custom target systems'),
     dict(uid='CCC-0D1A2B3C4D5E4F60A1B2C3D4E5F60721', key='AAD',    name='6c Entra ID'),
     dict(uid='CCC-0D1A2B3C4D5E4F60A1B2C3D4E5F6071E', key='ASSIGN', name='7 Assignments', direct=True),
+    dict(uid='CCC-0D1A2B3C4D5E4F60A1B2C3D4E5F60722', key='ATT',    name='8 Attestation'),
 ]
 
 
