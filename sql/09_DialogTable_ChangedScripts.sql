@@ -41,3 +41,18 @@ CROSS APPLY (VALUES
 ) v(Script, Src, Ref)
 WHERE a.TableName = @Table
   AND ISNULL(v.Src,'') <> ISNULL(v.Ref,'');
+
+-- 3. Parameter sets by the object type that uses them (ObjectKeyUsedBy),
+--    with and without a parent set. Shipped pattern: a report definition
+--    (DialogReport) owns the parent set, a subscribable report (RPSReport)
+--    owns a child set. Rows for AttestationCase show where the customer
+--    OnSaved script of DialogParameterSet (CCC_ATT_Copy_Parameter_From_Parent) acts.
+SELECT SUBSTRING(ObjectKeyUsedBy, CHARINDEX('<T>', ObjectKeyUsedBy) + 3,
+                 CHARINDEX('</T>', ObjectKeyUsedBy) - CHARINDEX('<T>', ObjectKeyUsedBy) - 3) AS UsedByTable,
+       COUNT(*) AS Sets,
+       SUM(CASE WHEN UID_DialogParameterSetParent IS NOT NULL THEN 1 ELSE 0 END) AS WithParent
+FROM DialogParameterSet
+WHERE ObjectKeyUsedBy LIKE '<Key><T>%'
+GROUP BY SUBSTRING(ObjectKeyUsedBy, CHARINDEX('<T>', ObjectKeyUsedBy) + 3,
+                   CHARINDEX('</T>', ObjectKeyUsedBy) - CHARINDEX('<T>', ObjectKeyUsedBy) - 3)
+ORDER BY Sets DESC;
