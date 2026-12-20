@@ -14,7 +14,7 @@
               lifted copy and in v10, and how many are missing or extra
               in v10. Tables with differences come first.
    Result 2 - details: every missing or extra row (up to @MaxRowsPerTable
-              per table and direction) with its key and a readable name.
+              per table, direction and kind) with its key and a readable name.
    Both results can be copied to Excel for the report to the customer.
 
    Rows are compared with the same basic filters as the recipes:
@@ -22,9 +22,12 @@
      not starting with a module prefix, or CCC-), direct rows only
      (XOrigin & 1 = 1, where the column exists). Matching by primary key
      (one column) or XObjectKey (link tables).
-   Expected differences: rows a recipe leaves out on purpose (see the
-   runbook, 10.1 and 12.3). The lifted copy is a snapshot: objects changed
-   in 9.2.2 after it was taken also show up.
+   Expected differences: rows a recipe leaves out on purpose (e.g. the
+   outstanding departments) and objects v10 or the mirror creates itself
+   are recognised and counted separately (columns ...Expected, column
+   Reason in the details). Only the columns ...Unexpected need a decision
+   by the customer. The lifted copy is a snapshot: objects changed in
+   9.2.2 after it was taken also show up.
    ===================================================================== */
 
 DECLARE @Lifted          sysname       = N'OneIM_Lifted';
@@ -70,13 +73,35 @@ IF UPPER(LTRIM(RTRIM(@Recipes))) = 'ALL'
 ELSE
   INSERT @sel SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@Recipes, ',') WHERE LTRIM(RTRIM(value)) <> '';
 
+-- known, expected differences (same rules as the mirror templates)
+-- Direction M = missing in v10 (condition on the lifted row x),
+--           E = extra in v10   (condition on the v10 row x)
+DECLARE @exp TABLE (TableName sysname, Direction char(1), Cond nvarchar(max), Reason nvarchar(200));
+INSERT @exp VALUES
+ ('Department',       'M', N'x.XMarkedForDeletion = 2',
+                           N'Outstanding in 9.2.2 - not copied on purpose (its identities come without department)'),
+ ('ADSGroup',         'M', N'LEN(x.cn) > 64', N'Name longer than 64 characters (v10 limit)'),
+ ('UNSGroupB',        'M', N'NOT (TRY_CONVERT(uniqueidentifier, x.UID_UNSGroupB) IS NOT NULL OR x.UID_UNSGroupB LIKE ''[A-Z][A-Z0-9][A-Z0-9]-%'')',
+                           N'UID is the group name (not valid in v10)'),
+ ('AADScopedRLAsgn',  'M', N'x.ObjectKeyAppScope IS NOT NULL', N'App-scoped role assignment (comes with the first Entra ID synchronization)'),
+ ('DPRNameSpace',     'M', N'x.Ident_DPRNameSpace IN (SELECT s.Ident_DPRNameSpace FROM dbo.DPRNameSpace s WHERE s.UID_DPRNameSpace LIKE ''[A-Z][A-Z0-9][A-Z0-9]-%'' AND s.UID_DPRNameSpace NOT LIKE ''CCC-%'')',
+                           N'Identifier taken by a shipped target system type'),
+ ('PersonInITShopOrg','M', N'1 = 1', N'Request-based membership (IT Shop requests are not migrated)'),
+ ('AERole',           'E', N'x.FullPath LIKE ''Custom\Synchronization\OIM mirror%''', N'Owner role of a mirror synchronization project (created by v10)'),
+ ('DPRNameSpace',     'E', N'x.Ident_DPRNameSpace = ''OIMMIRROR''', N'Placeholder of the mirror projects'),
+ ('UNSRootB',         'E', N'x.UID_DPRNameSpace IN (SELECT n.UID_DPRNameSpace FROM dbo.DPRNameSpace n WHERE n.Ident_DPRNameSpace = ''OIMMIRROR'')',
+                           N'Placeholder root of the mirror projects');
+
 IF OBJECT_ID('tempdb..#sum') IS NOT NULL DROP TABLE #sum;
 IF OBJECT_ID('tempdb..#det') IS NOT NULL DROP TABLE #det;
-CREATE TABLE #sum (Recipe varchar(3), TableName sysname, RowsLifted int, RowsV10 int, MissingInV10 int, ExtraInV10 int, Note nvarchar(300));
-CREATE TABLE #det (Recipe varchar(3), TableName sysname, Difference varchar(20), ObjectKey nvarchar(400), DisplayValue nvarchar(400));
+CREATE TABLE #sum (Recipe varchar(3), TableName sysname, RowsLifted int, RowsV10 int, MissingInV10 int, MissingExpected int,
+                   ExtraInV10 int, ExtraExpected int, Note nvarchar(300));
+CREATE TABLE #det (Recipe varchar(3), TableName sysname, Difference varchar(20), ObjectKey nvarchar(400), DisplayValue nvarchar(400),
+                   Reason nvarchar(200));
 
 DECLARE @rec varchar(3), @tbl sysname, @pk nvarchar(max), @pkCount int, @flt nvarchar(max), @join nvarchar(max),
-        @sql nvarchar(max), @nL int, @nV int, @nM int, @nE int, @src nvarchar(300), @key nvarchar(max), @disp nvarchar(max);
+        @sql nvarchar(max), @nL int, @nV int, @nM int, @nE int, @xM int, @xE int, @src nvarchar(300), @key nvarchar(max), @disp nvarchar(max),
+        @condM nvarchar(max), @condE nvarchar(max), @caseM nvarchar(max), @caseE nvarchar(max);
 
 DECLARE c CURSOR LOCAL FAST_FORWARD FOR
   SELECT DISTINCT m.Recipe, dt.TableName
@@ -89,11 +114,11 @@ OPEN c; FETCH NEXT FROM c INTO @rec, @tbl;
 WHILE @@FETCH_STATUS = 0
 BEGIN
   SET @src = QUOTENAME(@Lifted) + N'.dbo.' + QUOTENAME(@tbl);
-  SELECT @pk = NULL, @join = NULL, @key = NULL, @disp = NULL;
+  SELECT @pk = NULL, @join = NULL, @key = NULL, @disp = NULL, @condM = NULL, @condE = NULL, @caseM = NULL, @caseE = NULL, @xM = NULL, @xE = NULL;
 
   IF OBJECT_ID(@src) IS NULL
   BEGIN
-    INSERT #sum VALUES (@rec, @tbl, NULL, NULL, NULL, NULL, N'not in the lifted copy');
+    INSERT #sum VALUES (@rec, @tbl, NULL, NULL, NULL, NULL, NULL, NULL, N'not in the lifted copy');
     FETCH NEXT FROM c INTO @rec, @tbl; CONTINUE;
   END;
 
@@ -126,7 +151,7 @@ BEGIN
 
   IF @join IS NULL
   BEGIN
-    INSERT #sum VALUES (@rec, @tbl, NULL, NULL, NULL, NULL, N'no primary key in DialogColumn');
+    INSERT #sum VALUES (@rec, @tbl, NULL, NULL, NULL, NULL, NULL, NULL, N'no primary key in DialogColumn');
     FETCH NEXT FROM c INTO @rec, @tbl; CONTINUE;
   END;
 
@@ -138,46 +163,79 @@ BEGIN
   ORDER BY v.o;
   IF @disp IS NULL SET @disp = N'CAST(NULL AS nvarchar(400))';
 
+  -- expected-difference conditions for this table
+  SELECT @condM = STRING_AGG(N'(' + Cond + N')', N' OR '),
+         @caseM = N'CASE' + STRING_AGG(N' WHEN ' + Cond + N' THEN N''' + REPLACE(Reason, '''', '''''') + N'''', N'') + N' END'
+  FROM @exp WHERE TableName = @tbl AND Direction = 'M';
+  SELECT @condE = STRING_AGG(N'(' + Cond + N')', N' OR '),
+         @caseE = N'CASE' + STRING_AGG(N' WHEN ' + Cond + N' THEN N''' + REPLACE(Reason, '''', '''''') + N'''', N'') + N' END'
+  FROM @exp WHERE TableName = @tbl AND Direction = 'E';
+  IF @condM IS NULL SELECT @condM = N'1 = 0', @caseM = N'CAST(NULL AS nvarchar(200))';
+  IF @condE IS NULL SELECT @condE = N'1 = 0', @caseE = N'CAST(NULL AS nvarchar(200))';
+
   SET @sql = N'SELECT @nL = COUNT(*) FROM ' + @src + N' x' + @flt + N';'
            + N'SELECT @nV = COUNT(*) FROM dbo.' + QUOTENAME(@tbl) + N' x' + @flt + N';'
            + N'SELECT @nM = COUNT(*) FROM ' + @src + N' x' + @flt
            + N' AND NOT EXISTS (SELECT 1 FROM dbo.' + QUOTENAME(@tbl) + N' y WHERE ' + @join + N');'
+           + N'SELECT @xM = COUNT(*) FROM ' + @src + N' x' + @flt + N' AND (' + @condM + N')'
+           + N' AND NOT EXISTS (SELECT 1 FROM dbo.' + QUOTENAME(@tbl) + N' y WHERE ' + @join + N');'
            + N'SELECT @nE = COUNT(*) FROM dbo.' + QUOTENAME(@tbl) + N' x' + @flt
+           + N' AND NOT EXISTS (SELECT 1 FROM ' + @src + N' y WHERE ' + @join + N');'
+           + N'SELECT @xE = COUNT(*) FROM dbo.' + QUOTENAME(@tbl) + N' x' + @flt + N' AND (' + @condE + N')'
            + N' AND NOT EXISTS (SELECT 1 FROM ' + @src + N' y WHERE ' + @join + N');';
   BEGIN TRY
-    EXEC sp_executesql @sql, N'@nL int OUTPUT, @nV int OUTPUT, @nM int OUTPUT, @nE int OUTPUT',
-         @nL OUTPUT, @nV OUTPUT, @nM OUTPUT, @nE OUTPUT;
-    INSERT #sum VALUES (@rec, @tbl, @nL, @nV, @nM, @nE, NULL);
+    EXEC sp_executesql @sql, N'@nL int OUTPUT, @nV int OUTPUT, @nM int OUTPUT, @nE int OUTPUT, @xM int OUTPUT, @xE int OUTPUT',
+         @nL OUTPUT, @nV OUTPUT, @nM OUTPUT, @nE OUTPUT, @xM OUTPUT, @xE OUTPUT;
+    INSERT #sum VALUES (@rec, @tbl, @nL, @nV, @nM, @xM, @nE, @xE, NULL);
 
-    IF @nM > 0
+    -- details: unexpected rows first (no reason), then the expected ones
+    IF @nM > @xM
     BEGIN
-      SET @sql = N'INSERT #det SELECT TOP (@max) @rec, @tbl, ''Missing in v10'', ' + @key + N', ' + @disp
-               + N' FROM ' + @src + N' x' + @flt
+      SET @sql = N'INSERT #det SELECT TOP (@max) @rec, @tbl, ''Missing in v10'', ' + @key + N', ' + @disp + N', NULL'
+               + N' FROM ' + @src + N' x' + @flt + N' AND NOT (' + @condM + N')'
                + N' AND NOT EXISTS (SELECT 1 FROM dbo.' + QUOTENAME(@tbl) + N' y WHERE ' + @join + N');';
       EXEC sp_executesql @sql, N'@max int, @rec varchar(3), @tbl sysname', @MaxRowsPerTable, @rec, @tbl;
     END;
-    IF @nE > 0
+    IF @xM > 0
     BEGIN
-      SET @sql = N'INSERT #det SELECT TOP (@max) @rec, @tbl, ''Extra in v10'', ' + @key + N', ' + @disp
-               + N' FROM dbo.' + QUOTENAME(@tbl) + N' x' + @flt
+      SET @sql = N'INSERT #det SELECT TOP (@max) @rec, @tbl, ''Missing in v10'', ' + @key + N', ' + @disp + N', ' + @caseM
+               + N' FROM ' + @src + N' x' + @flt + N' AND (' + @condM + N')'
+               + N' AND NOT EXISTS (SELECT 1 FROM dbo.' + QUOTENAME(@tbl) + N' y WHERE ' + @join + N');';
+      EXEC sp_executesql @sql, N'@max int, @rec varchar(3), @tbl sysname', @MaxRowsPerTable, @rec, @tbl;
+    END;
+    IF @nE > @xE
+    BEGIN
+      SET @sql = N'INSERT #det SELECT TOP (@max) @rec, @tbl, ''Extra in v10'', ' + @key + N', ' + @disp + N', NULL'
+               + N' FROM dbo.' + QUOTENAME(@tbl) + N' x' + @flt + N' AND NOT (' + @condE + N')'
+               + N' AND NOT EXISTS (SELECT 1 FROM ' + @src + N' y WHERE ' + @join + N');';
+      EXEC sp_executesql @sql, N'@max int, @rec varchar(3), @tbl sysname', @MaxRowsPerTable, @rec, @tbl;
+    END;
+    IF @xE > 0
+    BEGIN
+      SET @sql = N'INSERT #det SELECT TOP (@max) @rec, @tbl, ''Extra in v10'', ' + @key + N', ' + @disp + N', ' + @caseE
+               + N' FROM dbo.' + QUOTENAME(@tbl) + N' x' + @flt + N' AND (' + @condE + N')'
                + N' AND NOT EXISTS (SELECT 1 FROM ' + @src + N' y WHERE ' + @join + N');';
       EXEC sp_executesql @sql, N'@max int, @rec varchar(3), @tbl sysname', @MaxRowsPerTable, @rec, @tbl;
     END;
   END TRY
   BEGIN CATCH
-    INSERT #sum VALUES (@rec, @tbl, NULL, NULL, NULL, NULL, LEFT(ERROR_MESSAGE(), 300));
+    INSERT #sum VALUES (@rec, @tbl, NULL, NULL, NULL, NULL, NULL, NULL, LEFT(ERROR_MESSAGE(), 300));
   END CATCH;
   FETCH NEXT FROM c INTO @rec, @tbl;
 END;
 CLOSE c; DEALLOCATE c;
 
--- Result 1: summary
-SELECT Recipe, TableName, RowsLifted, RowsV10, MissingInV10, ExtraInV10, Note
+-- Result 1: summary (only ...Unexpected needs a decision)
+SELECT Recipe, TableName, RowsLifted, RowsV10,
+       MissingInV10, MissingExpected, MissingInV10 - MissingExpected AS MissingUnexpected,
+       ExtraInV10,   ExtraExpected,   ExtraInV10 - ExtraExpected     AS ExtraUnexpected,
+       Note
 FROM #sum
-ORDER BY CASE WHEN ISNULL(MissingInV10, 0) + ISNULL(ExtraInV10, 0) > 0 OR Note IS NOT NULL THEN 0 ELSE 1 END,
+ORDER BY CASE WHEN ISNULL(MissingInV10 - MissingExpected, 0) + ISNULL(ExtraInV10 - ExtraExpected, 0) > 0 OR Note IS NOT NULL THEN 0
+              WHEN ISNULL(MissingInV10, 0) + ISNULL(ExtraInV10, 0) > 0 THEN 1 ELSE 2 END,
          Recipe, TableName;
 
--- Result 2: details
-SELECT Recipe, TableName, Difference, ObjectKey, DisplayValue
+-- Result 2: details (rows without Reason need a decision)
+SELECT Recipe, TableName, Difference, ObjectKey, DisplayValue, ISNULL(Reason, N'') AS Reason
 FROM #det
-ORDER BY Recipe, TableName, Difference, DisplayValue, ObjectKey;
+ORDER BY CASE WHEN Reason IS NULL THEN 0 ELSE 1 END, Recipe, TableName, Difference, DisplayValue, ObjectKey;
