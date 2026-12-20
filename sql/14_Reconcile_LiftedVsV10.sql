@@ -1,33 +1,38 @@
 /* =====================================================================
-   14 - Reconciliation after each recipe: lifted copy vs migrated v10
+   14 - Reconciliation: lifted copy vs migrated v10 (bulk report)
    Run on [v10] (the migrated database). The lifted copy (9.2.2 upgraded
-   to 10.0) must be on the same SQL server; set @Lifted to its name.
+   to 10.0) must be on the same SQL server.
 
-   Both databases have the v10 schema, so every table of the recipe is
-   compared by primary key (single-column PK) or XObjectKey (link tables).
-   Rows are counted with the same basic filters as the recipes:
-     - not deleted          (XMarkedForDeletion & 1 = 0)
-     - customer rows only   (UID not starting with a module prefix, or CCC-)
-     - direct rows only     (XOrigin & 1 = 1, where the column exists)
-   Rows that a recipe leaves out on purpose (e.g. AD groups with names
-   over 64 characters, invalid custom target system UIDs) show up as
-   "missing" here: compare with the expected messages of the recipe and
-   report the rest.
+   Set only the two parameters below and run the whole script. The tables
+   of every recipe are built in (same lists as the mirror templates), so
+   nothing has to be typed per table.
+     @Lifted  = name of the lifted copy database
+     @Recipes = 'ALL' (every recipe) or a list, e.g. '1,2,3'
+                (the recipes that have been run so far)
 
-   Note: the recipes read the 9.2.2 source, the lifted copy is a snapshot.
-   Objects changed in 9.2.2 after the copy was taken also show up here.
+   Result 1 - summary: one line per recipe and table with the rows in the
+              lifted copy and in v10, and how many are missing or extra
+              in v10. Tables with differences come first.
+   Result 2 - details: every missing or extra row (up to @MaxRowsPerTable
+              per table and direction) with its key and a readable name.
+   Both results can be copied to Excel for the report to the customer.
 
-   Section 1: one line per table (counts, missing, extra).
-   Section 2: the missing rows of one table, with all their columns.
+   Rows are compared with the same basic filters as the recipes:
+     not deleted (XMarkedForDeletion & 1 = 0), customer rows only (UID
+     not starting with a module prefix, or CCC-), direct rows only
+     (XOrigin & 1 = 1, where the column exists). Matching by primary key
+     (one column) or XObjectKey (link tables).
+   Expected differences: rows a recipe leaves out on purpose (see the
+   runbook, 10.1 and 12.3). The lifted copy is a snapshot: objects changed
+   in 9.2.2 after it was taken also show up.
    ===================================================================== */
 
--- ---------------------------------------------------------------------
--- 1. Summary per table for one recipe
--- ---------------------------------------------------------------------
-DECLARE @Lifted sysname   = N'OneIM_Lifted';   -- lifted copy on this server
-DECLARE @Recipe varchar(3) = '1';              -- 1, 2, 3, 4, 5, 6a, 6b, 6c, 7, 8
+DECLARE @Lifted          sysname       = N'OneIM_Lifted';
+DECLARE @Recipes         nvarchar(100) = N'ALL';
+DECLARE @MaxRowsPerTable int           = 500;
 
 SET NOCOUNT ON;
+
 DECLARE @map TABLE (Recipe varchar(3), Pattern nvarchar(128));
 INSERT @map VALUES
  ('1','FirmPartner'),('1','AccCostElement'),('1','FunctionalArea'),('1','CHSConnectorRoot'),('1','OrgType'),
@@ -58,27 +63,38 @@ INSERT @map VALUES
  ('8','AttestationObjectHasPWODM'),('8','AttestationWizardParm'),('8','AttestationWizardParmOpt'),
  ('8','AttestationPolicyGroup'),('8','AttestationPolicy'),('8','AttestationPolicyHasApprover');
 
-IF OBJECT_ID('tempdb..#r') IS NOT NULL DROP TABLE #r;
-CREATE TABLE #r (TableName sysname, RowsLifted int, RowsV10 int, MissingInV10 int, ExtraInV10 int, Note nvarchar(200));
+-- recipes to check
+DECLARE @sel TABLE (Recipe varchar(3));
+IF UPPER(LTRIM(RTRIM(@Recipes))) = 'ALL'
+  INSERT @sel SELECT DISTINCT Recipe FROM @map;
+ELSE
+  INSERT @sel SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@Recipes, ',') WHERE LTRIM(RTRIM(value)) <> '';
 
-DECLARE @tbl sysname, @pk nvarchar(max), @pkCount int, @flt nvarchar(max), @join nvarchar(max), @sql nvarchar(max),
-        @nL int, @nV int, @nM int, @nE int, @src nvarchar(300);
+IF OBJECT_ID('tempdb..#sum') IS NOT NULL DROP TABLE #sum;
+IF OBJECT_ID('tempdb..#det') IS NOT NULL DROP TABLE #det;
+CREATE TABLE #sum (Recipe varchar(3), TableName sysname, RowsLifted int, RowsV10 int, MissingInV10 int, ExtraInV10 int, Note nvarchar(300));
+CREATE TABLE #det (Recipe varchar(3), TableName sysname, Difference varchar(20), ObjectKey nvarchar(400), DisplayValue nvarchar(400));
+
+DECLARE @rec varchar(3), @tbl sysname, @pk nvarchar(max), @pkCount int, @flt nvarchar(max), @join nvarchar(max),
+        @sql nvarchar(max), @nL int, @nV int, @nM int, @nE int, @src nvarchar(300), @key nvarchar(max), @disp nvarchar(max);
 
 DECLARE c CURSOR LOCAL FAST_FORWARD FOR
-  SELECT DISTINCT dt.TableName
+  SELECT DISTINCT m.Recipe, dt.TableName
   FROM @map m
+  JOIN @sel s ON s.Recipe = m.Recipe
   JOIN DialogTable dt ON dt.TableName LIKE m.Pattern
-  WHERE m.Recipe = @Recipe
-    AND dt.TableName <> 'AADUserIdentity'
+  WHERE dt.TableName <> 'AADUserIdentity'
     AND OBJECT_ID(QUOTENAME(dt.TableName)) IS NOT NULL;
-OPEN c; FETCH NEXT FROM c INTO @tbl;
+OPEN c; FETCH NEXT FROM c INTO @rec, @tbl;
 WHILE @@FETCH_STATUS = 0
 BEGIN
   SET @src = QUOTENAME(@Lifted) + N'.dbo.' + QUOTENAME(@tbl);
+  SELECT @pk = NULL, @join = NULL, @key = NULL, @disp = NULL;
+
   IF OBJECT_ID(@src) IS NULL
   BEGIN
-    INSERT #r VALUES (@tbl, NULL, NULL, NULL, NULL, N'not in the lifted copy');
-    FETCH NEXT FROM c INTO @tbl; CONTINUE;
+    INSERT #sum VALUES (@rec, @tbl, NULL, NULL, NULL, NULL, N'not in the lifted copy');
+    FETCH NEXT FROM c INTO @rec, @tbl; CONTINUE;
   END;
 
   SELECT @pkCount = COUNT(*) FROM DialogColumn dc JOIN DialogTable d ON d.UID_DialogTable = dc.UID_DialogTable
@@ -94,23 +110,33 @@ BEGIN
   WHERE d.TableName = @tbl AND dc.IsPKMember = 1;
   IF @pk IS NOT NULL SET @flt += N' AND (' + @pk + N')';
 
-  -- key to match rows
+  -- key to match rows, and the key shown in the details
   IF @pkCount = 1
-    SELECT @join = N'y.' + QUOTENAME(dc.ColumnName) + N' = x.' + QUOTENAME(dc.ColumnName)
+    SELECT @join = N'y.' + QUOTENAME(dc.ColumnName) + N' = x.' + QUOTENAME(dc.ColumnName),
+           @key  = N'CAST(x.' + QUOTENAME(dc.ColumnName) + N' AS nvarchar(400))'
     FROM DialogColumn dc JOIN DialogTable d ON d.UID_DialogTable = dc.UID_DialogTable
     WHERE d.TableName = @tbl AND dc.IsPKMember = 1;
   ELSE IF COL_LENGTH(@tbl, 'XObjectKey') IS NOT NULL
-    SET @join = N'y.XObjectKey = x.XObjectKey';
+    SELECT @join = N'y.XObjectKey = x.XObjectKey', @key = N'CAST(x.XObjectKey AS nvarchar(400))';
   ELSE
-    SELECT @join = STRING_AGG(N'y.' + QUOTENAME(dc.ColumnName) + N' = x.' + QUOTENAME(dc.ColumnName), N' AND ')
+    SELECT @join = STRING_AGG(N'y.' + QUOTENAME(dc.ColumnName) + N' = x.' + QUOTENAME(dc.ColumnName), N' AND '),
+           @key  = STRING_AGG(N'CAST(x.' + QUOTENAME(dc.ColumnName) + N' AS nvarchar(200))', N' + N''|'' + ')
     FROM DialogColumn dc JOIN DialogTable d ON d.UID_DialogTable = dc.UID_DialogTable
     WHERE d.TableName = @tbl AND dc.IsPKMember = 1;
 
   IF @join IS NULL
   BEGIN
-    INSERT #r VALUES (@tbl, NULL, NULL, NULL, NULL, N'no primary key in DialogColumn');
-    FETCH NEXT FROM c INTO @tbl; CONTINUE;
+    INSERT #sum VALUES (@rec, @tbl, NULL, NULL, NULL, NULL, N'no primary key in DialogColumn');
+    FETCH NEXT FROM c INTO @rec, @tbl; CONTINUE;
   END;
+
+  -- readable name: first existing of the usual name columns
+  SELECT TOP 1 @disp = N'CAST(x.' + QUOTENAME(v.col) + N' AS nvarchar(400))'
+  FROM (VALUES (1, N'FullPath'), (2, N'DisplayName'), (3, N'Ident_' + @tbl), (4, N'InternalName'),
+               (5, N'CN'), (6, N'Name'), (7, N'CentralAccount'), (8, N'DepartmentName')) v(o, col)
+  WHERE COL_LENGTH(@tbl, v.col) IS NOT NULL
+  ORDER BY v.o;
+  IF @disp IS NULL SET @disp = N'CAST(NULL AS nvarchar(400))';
 
   SET @sql = N'SELECT @nL = COUNT(*) FROM ' + @src + N' x' + @flt + N';'
            + N'SELECT @nV = COUNT(*) FROM dbo.' + QUOTENAME(@tbl) + N' x' + @flt + N';'
@@ -121,50 +147,37 @@ BEGIN
   BEGIN TRY
     EXEC sp_executesql @sql, N'@nL int OUTPUT, @nV int OUTPUT, @nM int OUTPUT, @nE int OUTPUT',
          @nL OUTPUT, @nV OUTPUT, @nM OUTPUT, @nE OUTPUT;
-    INSERT #r VALUES (@tbl, @nL, @nV, @nM, @nE, NULL);
+    INSERT #sum VALUES (@rec, @tbl, @nL, @nV, @nM, @nE, NULL);
+
+    IF @nM > 0
+    BEGIN
+      SET @sql = N'INSERT #det SELECT TOP (@max) @rec, @tbl, ''Missing in v10'', ' + @key + N', ' + @disp
+               + N' FROM ' + @src + N' x' + @flt
+               + N' AND NOT EXISTS (SELECT 1 FROM dbo.' + QUOTENAME(@tbl) + N' y WHERE ' + @join + N');';
+      EXEC sp_executesql @sql, N'@max int, @rec varchar(3), @tbl sysname', @MaxRowsPerTable, @rec, @tbl;
+    END;
+    IF @nE > 0
+    BEGIN
+      SET @sql = N'INSERT #det SELECT TOP (@max) @rec, @tbl, ''Extra in v10'', ' + @key + N', ' + @disp
+               + N' FROM dbo.' + QUOTENAME(@tbl) + N' x' + @flt
+               + N' AND NOT EXISTS (SELECT 1 FROM ' + @src + N' y WHERE ' + @join + N');';
+      EXEC sp_executesql @sql, N'@max int, @rec varchar(3), @tbl sysname', @MaxRowsPerTable, @rec, @tbl;
+    END;
   END TRY
   BEGIN CATCH
-    INSERT #r VALUES (@tbl, NULL, NULL, NULL, NULL, LEFT(ERROR_MESSAGE(), 200));
+    INSERT #sum VALUES (@rec, @tbl, NULL, NULL, NULL, NULL, LEFT(ERROR_MESSAGE(), 300));
   END CATCH;
-  SET @pk = NULL; SET @join = NULL;
-  FETCH NEXT FROM c INTO @tbl;
+  FETCH NEXT FROM c INTO @rec, @tbl;
 END;
 CLOSE c; DEALLOCATE c;
 
-SELECT @Recipe AS Recipe, TableName, RowsLifted, RowsV10, MissingInV10, ExtraInV10, Note
-FROM #r
-ORDER BY CASE WHEN ISNULL(MissingInV10, 0) + ISNULL(ExtraInV10, 0) > 0 OR Note IS NOT NULL THEN 0 ELSE 1 END, TableName;
-GO
+-- Result 1: summary
+SELECT Recipe, TableName, RowsLifted, RowsV10, MissingInV10, ExtraInV10, Note
+FROM #sum
+ORDER BY CASE WHEN ISNULL(MissingInV10, 0) + ISNULL(ExtraInV10, 0) > 0 OR Note IS NOT NULL THEN 0 ELSE 1 END,
+         Recipe, TableName;
 
--- ---------------------------------------------------------------------
--- 2. Missing rows of one table (in the lifted copy, not in v10)
---    Set @Lifted and @Table; shows up to 1000 rows with all columns.
--- ---------------------------------------------------------------------
-DECLARE @Lifted sysname = N'OneIM_Lifted';
-DECLARE @Table  sysname = N'Department';
-
-DECLARE @pk nvarchar(max), @pkCount int, @flt nvarchar(max), @join nvarchar(max), @sql nvarchar(max);
-SELECT @pkCount = COUNT(*) FROM DialogColumn dc JOIN DialogTable d ON d.UID_DialogTable = dc.UID_DialogTable
-WHERE d.TableName = @Table AND dc.IsPKMember = 1;
-SET @flt = N' WHERE 1 = 1';
-IF COL_LENGTH(@Table, 'XMarkedForDeletion') IS NOT NULL SET @flt += N' AND x.XMarkedForDeletion & 1 = 0';
-IF COL_LENGTH(@Table, 'XOrigin') IS NOT NULL            SET @flt += N' AND x.XOrigin & 1 = 1';
-SELECT @pk = STRING_AGG(N'(x.' + QUOTENAME(dc.ColumnName) + N' NOT LIKE ''[A-Z][A-Z0-9][A-Z0-9]-%'' OR x.'
-                        + QUOTENAME(dc.ColumnName) + N' LIKE ''CCC-%'')', N' OR ')
-FROM DialogColumn dc JOIN DialogTable d ON d.UID_DialogTable = dc.UID_DialogTable
-WHERE d.TableName = @Table AND dc.IsPKMember = 1;
-IF @pk IS NOT NULL SET @flt += N' AND (' + @pk + N')';
-IF @pkCount = 1
-  SELECT @join = N'y.' + QUOTENAME(dc.ColumnName) + N' = x.' + QUOTENAME(dc.ColumnName)
-  FROM DialogColumn dc JOIN DialogTable d ON d.UID_DialogTable = dc.UID_DialogTable
-  WHERE d.TableName = @Table AND dc.IsPKMember = 1;
-ELSE IF COL_LENGTH(@Table, 'XObjectKey') IS NOT NULL
-  SET @join = N'y.XObjectKey = x.XObjectKey';
-ELSE
-  SELECT @join = STRING_AGG(N'y.' + QUOTENAME(dc.ColumnName) + N' = x.' + QUOTENAME(dc.ColumnName), N' AND ')
-  FROM DialogColumn dc JOIN DialogTable d ON d.UID_DialogTable = dc.UID_DialogTable
-  WHERE d.TableName = @Table AND dc.IsPKMember = 1;
-
-SET @sql = N'SELECT TOP 1000 x.* FROM ' + QUOTENAME(@Lifted) + N'.dbo.' + QUOTENAME(@Table) + N' x' + @flt
-         + N' AND NOT EXISTS (SELECT 1 FROM dbo.' + QUOTENAME(@Table) + N' y WHERE ' + @join + N');';
-EXEC sp_executesql @sql;
+-- Result 2: details
+SELECT Recipe, TableName, Difference, ObjectKey, DisplayValue
+FROM #det
+ORDER BY Recipe, TableName, Difference, DisplayValue, ObjectKey;
