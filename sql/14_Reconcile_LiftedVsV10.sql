@@ -30,6 +30,13 @@
    9.2.2 after it was taken also show up.
    ===================================================================== */
 
+-- clear result tables left over from an earlier run in the same session
+-- (otherwise the next batch is checked against their old columns)
+IF OBJECT_ID('tempdb..#sum') IS NOT NULL DROP TABLE #sum;
+IF OBJECT_ID('tempdb..#det') IS NOT NULL DROP TABLE #det;
+GO
+
+
 DECLARE @Lifted          sysname       = N'OneIM_Lifted';
 DECLARE @Recipes         nvarchar(100) = N'ALL';
 DECLARE @MaxRowsPerTable int           = 500;
@@ -239,3 +246,6 @@ ORDER BY CASE WHEN ISNULL(MissingInV10 - MissingExpected, 0) + ISNULL(ExtraInV10
 SELECT Recipe, TableName, Difference, ObjectKey, DisplayValue, ISNULL(Reason, N'') AS Reason
 FROM #det
 ORDER BY CASE WHEN Reason IS NULL THEN 0 ELSE 1 END, Recipe, TableName, Difference, DisplayValue, ObjectKey;
+
+DROP TABLE #sum;
+DROP TABLE #det;
