@@ -30,7 +30,10 @@
 
    Parameters
      @Source       9.2.2 database: N'[D1IM]' (same SQL server) or
-                   N'[LinkedServer].[D1IM]'
+                   N'[LinkedServer].[D1IM]' when 9.2.2 is on another SQL
+                   server; create the linked server first with sql/21.
+                   Careful: a database named D1IM on the v10 server is
+                   the lifted copy, not 9.2.2.
      @Apply        0 = report only (nothing is changed), 1 = load
      @RemoveEnded  1 = remove requests in v10 that ended in 9.2.2
 
